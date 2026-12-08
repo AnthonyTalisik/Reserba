@@ -49,17 +49,16 @@ class RegisterActivity : AppCompatActivity() {
 
             override fun afterTextChanged(s: Editable?) {
                 if (isFormattingId || s == null) return
-                isFormattingId = true
 
-                // Strip non-digit characters and limit to 8 digits total
-                val digits = s.toString().replace(Regex("\\D"), "").take(8)
-                val formatted = when {
-                    digits.length > 3 -> "${digits.substring(0, 3)}-${digits.substring(3)}"
-                    else -> digits
+                val digits = s.toString().filter { it.isDigit() }.take(8)
+                val formatted = if (digits.length > 3) "${digits.take(3)}-${digits.drop(3)}" else digits
+
+                if (formatted != s.toString()) {
+                    isFormattingId = true
+                    s.replace(0, s.length, formatted)
+                    isFormattingId = false
                 }
-
-                s.replace(0, s.length, formatted)
-                isFormattingId = false
+                b.etIdNumber.setSelection(b.etIdNumber.text?.length ?: 0)
             }
         })
     }
