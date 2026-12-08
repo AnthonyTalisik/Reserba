@@ -24,13 +24,23 @@ data class User(
     val role: Role = Role.STUDENT,
     val idNumber: String = "",
     val organization: String = "",
+    var contactNumber: String = "",
     var accountStatus: AccountStatus = AccountStatus.PENDING,
     var verifiedBy: String = "",
     var adminRemarks: String = "",
     val createdAt: Long = System.currentTimeMillis()
 ) {
     val fullName: String
-        get() = if (middleName.isBlank()) "$firstName $lastName".trim() else "$firstName $middleName $lastName".trim()
+        get() {
+            val f = firstName.takeIf { it.isNotBlank() && it != "null" }
+            val m = middleName.takeIf { it.isNotBlank() && it != "null" }
+            val l = lastName.takeIf { it.isNotBlank() && it != "null" }
+            if (f != null || l != null) {
+                return listOfNotNull(f, m, l).joinToString(" ").trim()
+            }
+            if (email.isNotBlank()) return email.substringBefore("@")
+            return idNumber.ifBlank { "User" }
+        }
 }
 
 data class Room(
@@ -45,24 +55,25 @@ data class Room(
     var closeTime: String = "21:00",
     var bufferMinutes: Int = 20,
     var isActive: Boolean = true,
-    var description: String = ""
+    var description: String = "",
+    var createdBy: String = ""
 )
 
 data class Reservation(
     val reservationId: String = "",
-    val roomId: String = "",
-    val roomName: String = "",
+    var roomId: String = "",
+    var roomName: String = "",
     val requesterId: String = "",
     val requesterName: String = "",
-    val organization: String = "",
-    val date: String = "",        // yyyy-MM-dd
-    val startTime: String = "",   // HH:mm
-    val endTime: String = "",     // HH:mm
-    val startMillis: Long = 0L,
-    val endMillis: Long = 0L,
-    val purpose: String = "",
-    val equipmentNeeded: List<String> = emptyList(),
-    val attendees: Int = 0,
+    var organization: String = "",
+    var date: String = "",        // yyyy-MM-dd
+    var startTime: String = "",   // HH:mm
+    var endTime: String = "",     // HH:mm
+    var startMillis: Long = 0L,
+    var endMillis: Long = 0L,
+    var purpose: String = "",
+    var equipmentNeeded: List<String> = emptyList(),
+    var attendees: Int = 0,
     var status: ReservationStatus = ReservationStatus.PENDING,
     var adminRemarks: String = "",
     var reviewedBy: String = "",

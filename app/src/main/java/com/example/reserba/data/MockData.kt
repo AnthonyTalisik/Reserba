@@ -13,6 +13,10 @@ import com.example.reserba.model.SlotStatus
 import com.example.reserba.model.User
 import com.example.reserba.util.PasswordUtils
 import com.example.reserba.util.TimeUtils
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import java.util.UUID
 
 data class LoginResult(val user: User?, val error: String?)
 
@@ -35,8 +39,10 @@ object MockData {
 
     var currentUser: User? = null
 
-    private var seq = 1000
-    fun nextId(prefix: String) = "$prefix${seq++}"
+    fun nextId(prefix: String): String {
+        val randomHex = UUID.randomUUID().toString().replace("-", "").take(10)
+        return "${prefix}_$randomHex"
+    }
 
 
 
@@ -70,7 +76,7 @@ object MockData {
     fun register(
         firstName: String, middleName: String, lastName: String,
         idNumber: String, organization: String, email: String,
-        password: String, role: Role
+        password: String, role: Role, contactNumber: String = ""
     ): String? {
         if (role == Role.ADMIN) return "Administrator accounts cannot be self-registered."
         // A rejected account must be able to register again with corrected information.
@@ -92,6 +98,7 @@ object MockData {
             role = role,
             idNumber = idNumber.trim(),
             organization = organization.trim(),
+            contactNumber = contactNumber.trim(),
             accountStatus = AccountStatus.PENDING
         )
         users += u
@@ -99,6 +106,19 @@ object MockData {
             pushNotification(it, "New account to verify", "${u.fullName} (${u.idNumber}) registered.", "")
         }
         return null
+    }
+
+    fun updateUserContactNumber(uid: String, contactNumber: String) {
+        val trimmed = contactNumber.trim()
+        users.firstOrNull { it.uid == uid }?.let { u ->
+            u.contactNumber = trimmed
+            CoroutineScope(Dispatchers.IO).launch {
+                FirebaseRepository.saveUser(u)
+            }
+        }
+        if (currentUser?.uid == uid) {
+            currentUser?.contactNumber = trimmed
+        }
     }
 
     private fun adminIds() = users.filter { it.role == Role.ADMIN }.map { it.uid }
@@ -273,6 +293,9 @@ object MockData {
             status = ReservationStatus.PENDING
         )
         reservations += r
+        CoroutineScope(Dispatchers.IO).launch {
+            FirebaseRepository.saveReservation(r)
+        }
         pushNotification(
             user.uid, "Request submitted",
             "${room.name} on ${TimeUtils.formatDate(date)} is waiting for approval.", r.reservationId
@@ -282,6 +305,32 @@ object MockData {
                 it, "New reservation request",
                 "${user.fullName} requested ${room.name} on ${TimeUtils.formatDate(date)}.", r.reservationId
             )
+        }
+        return r
+    }
+
+    fun updateRequest(
+        reservationId: String, room: Room, organization: String, date: String,
+        start: String, end: String, attendees: Int, purpose: String, equipment: List<String>
+    ): Reservation? {
+        val r = reservationById(reservationId) ?: return null
+        if (r.status != ReservationStatus.PENDING) return null
+
+        r.roomId = room.roomId
+        r.roomName = room.name
+        r.organization = organization
+        r.date = date
+        r.startTime = start
+        r.endTime = end
+        r.startMillis = TimeUtils.toMillis(date, start)
+        r.endMillis = TimeUtils.toMillis(date, end)
+        r.purpose = purpose.trim()
+        r.equipmentNeeded = equipment
+        r.attendees = attendees
+        r.updatedAt = System.currentTimeMillis()
+
+        CoroutineScope(Dispatchers.IO).launch {
+            FirebaseRepository.saveReservation(r)
         }
         return r
     }
@@ -312,6 +361,9 @@ object MockData {
         r.adminRemarks = remarks
         r.reviewedBy = admin.uid
         r.updatedAt = System.currentTimeMillis()
+        CoroutineScope(Dispatchers.IO).launch {
+            FirebaseRepository.saveReservation(r)
+        }
         pushNotification(
             r.requesterId, "Reservation approved",
             "${r.roomName} on ${TimeUtils.formatDate(r.date)}, ${TimeUtils.formatRange(r.startTime, r.endTime)}." +
@@ -325,6 +377,9 @@ object MockData {
             other.adminRemarks = "Slot no longer available"
             other.reviewedBy = admin.uid
             other.updatedAt = System.currentTimeMillis()
+            CoroutineScope(Dispatchers.IO).launch {
+                FirebaseRepository.saveReservation(other)
+            }
             pushNotification(
                 other.requesterId, "Reservation rejected",
                 "${other.roomName} on ${TimeUtils.formatDate(other.date)}: Slot no longer available.",
@@ -342,6 +397,9 @@ object MockData {
         r.adminRemarks = remarks.trim()
         r.reviewedBy = admin.uid
         r.updatedAt = System.currentTimeMillis()
+        CoroutineScope(Dispatchers.IO).launch {
+            FirebaseRepository.saveReservation(r)
+        }
         pushNotification(
             r.requesterId, "Reservation rejected",
             "${r.roomName} on ${TimeUtils.formatDate(r.date)}. Reason: ${r.adminRemarks}", r.reservationId
@@ -366,6 +424,9 @@ object MockData {
             r.reviewedBy = by.uid
         }
         r.updatedAt = System.currentTimeMillis()
+        CoroutineScope(Dispatchers.IO).launch {
+            FirebaseRepository.saveReservation(r)
+        }
 
         if (isAdmin) {
             pushNotification(
@@ -399,6 +460,9 @@ object MockData {
         users.firstOrNull { it.uid == uid }?.let {
             it.accountStatus = AccountStatus.ACTIVE
             it.verifiedBy = admin.uid
+            CoroutineScope(Dispatchers.IO).launch {
+                FirebaseRepository.updateUserStatus(uid, AccountStatus.ACTIVE, "", admin.uid)
+            }
         }
     }
 
@@ -408,29 +472,44 @@ object MockData {
             it.accountStatus = AccountStatus.REJECTED
             it.adminRemarks = remarks.trim()
             it.verifiedBy = admin.uid
+            CoroutineScope(Dispatchers.IO).launch {
+                FirebaseRepository.updateUserStatus(uid, AccountStatus.REJECTED, remarks.trim(), admin.uid)
+            }
         }
         return null
     }
 
     // ----------------------------------------------------- rooms and blocks (FR-10)
 
-    fun addRoom(name: String, building: String, type: RoomType, capacity: Int): Room {
+    fun addRoom(name: String, building: String, type: RoomType, capacity: Int, createdBy: String = ""): Room {
         val room = Room(
             roomId = nextId("r"), name = name, building = building, floor = "",
-            type = type, capacity = capacity, equipment = listOf("Whiteboard")
+            type = type, capacity = capacity, equipment = listOf("Whiteboard"),
+            createdBy = createdBy
         )
         rooms += room
+        CoroutineScope(Dispatchers.IO).launch {
+            FirebaseRepository.saveRoom(room)
+        }
         return room
     }
 
     fun blockWholeDay(room: Room, date: String, reason: String, admin: User) {
-        blocks += RoomBlock(nextId("blk"), room.roomId, date, room.openTime, room.closeTime, reason, admin.uid)
+        val block = RoomBlock(nextId("blk"), room.roomId, date, room.openTime, room.closeTime, reason, admin.uid)
+        blocks += block
+        CoroutineScope(Dispatchers.IO).launch {
+            FirebaseRepository.saveBlock(block)
+        }
     }
 
     // -------------------------------------------------------------- notifications
 
     fun pushNotification(userId: String, title: String, message: String, reservationId: String) {
-        notifications += AppNotification(nextId("n"), userId, title, message, reservationId)
+        val n = AppNotification(nextId("n"), userId, title, message, reservationId)
+        notifications += n
+        CoroutineScope(Dispatchers.IO).launch {
+            FirebaseRepository.saveNotification(n)
+        }
     }
 
     fun notificationsFor(userId: String): List<AppNotification> =
@@ -458,11 +537,12 @@ object MockData {
 
     private fun seed() {
         // Demo accounts (also listed on the Login screen)
-        users += User("u_admin", "Room", "", "Administrator", "admin@reserba.edu", PasswordUtils.hash("admin123"), Role.ADMIN, "ADMIN-001", "Facilities Office", AccountStatus.ACTIVE)
-        users += User("u_student", "Maria", "", "Santos", "student@school.edu", PasswordUtils.hash("123456"), Role.STUDENT, "24-0124", "CS Society", AccountStatus.ACTIVE)
-        users += User("u_faculty", "Prof.", "", "Reyes", "faculty@school.edu", PasswordUtils.hash("123456"), Role.FACULTY, "F-1020", "Computer Studies Dept.", AccountStatus.ACTIVE)
-        users += User("u_p1", "Juan", "D.", "Cruz", "juan@school.edu", PasswordUtils.hash("123456"), Role.STUDENT, "24-0311", "Student Council", AccountStatus.PENDING)
-        users += User("u_p2", "Ana", "", "Lopez", "ana@school.edu", PasswordUtils.hash("123456"), Role.STUDENT, "23-1180", "BSIT 3", AccountStatus.PENDING)
+        users += User(uid = "u_admin", firstName = "Room", lastName = "Administrator", email = "admin@reserba.edu", password = PasswordUtils.hash("admin123"), role = Role.ADMIN, idNumber = "ADMIN-001", organization = "Facilities Office", accountStatus = AccountStatus.ACTIVE)
+        users += User(uid = "u_admin2", firstName = "Assistant", lastName = "Administrator", email = "admin2@reserba.edu", password = PasswordUtils.hash("admin123"), role = Role.ADMIN, idNumber = "ADMIN-002", organization = "Facilities Office", accountStatus = AccountStatus.ACTIVE)
+        users += User(uid = "u_student", firstName = "Maria", lastName = "Santos", email = "student@school.edu", password = PasswordUtils.hash("123456"), role = Role.STUDENT, idNumber = "24-0124", organization = "CS Society", accountStatus = AccountStatus.ACTIVE)
+        users += User(uid = "u_faculty", firstName = "Prof.", lastName = "Reyes", email = "faculty@school.edu", password = PasswordUtils.hash("123456"), role = Role.FACULTY, idNumber = "F-1020", organization = "Computer Studies Dept.", accountStatus = AccountStatus.ACTIVE)
+        users += User(uid = "u_p1", firstName = "Juan", middleName = "D.", lastName = "Cruz", email = "juan@school.edu", password = PasswordUtils.hash("123456"), role = Role.STUDENT, idNumber = "24-0311", organization = "Student Council", accountStatus = AccountStatus.PENDING)
+        users += User(uid = "u_p2", firstName = "Ana", lastName = "Lopez", email = "ana@school.edu", password = PasswordUtils.hash("123456"), role = Role.STUDENT, idNumber = "23-1180", organization = "BSIT 3", accountStatus = AccountStatus.PENDING)
 
         rooms += Room("r301", "Room 301 - CCS Lab", "Main Building", "3rd Floor", RoomType.CLASSROOM, 40, listOf("Projector", "Whiteboard"), description = "Computer lab with 40 workstations.")
         rooms += Room("r302", "Room 302", "Main Building", "3rd Floor", RoomType.CLASSROOM, 35, listOf("Projector", "Whiteboard"))

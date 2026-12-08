@@ -5,10 +5,13 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import androidx.fragment.app.Fragment
+import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.example.reserba.adapter.NotificationAdapter
+import com.example.reserba.data.FirebaseRepository
 import com.example.reserba.data.MockData
 import com.example.reserba.databinding.FragmentNotificationsBinding
+import kotlinx.coroutines.launch
 
 /** Notifications (FR-12): list in-app updates and mark them as read. */
 class NotificationsFragment : Fragment() {
@@ -27,6 +30,9 @@ class NotificationsFragment : Fragment() {
         super.onViewCreated(view, savedInstanceState)
         adapter = NotificationAdapter { n ->
             n.isRead = true
+            lifecycleScope.launch {
+                FirebaseRepository.saveNotification(n)
+            }
             refresh()
         }
         b.rvNotifications.layoutManager = LinearLayoutManager(requireContext())
@@ -34,14 +40,22 @@ class NotificationsFragment : Fragment() {
 
         b.btnMarkAll.setOnClickListener {
             val uid = MockData.currentUser?.uid ?: return@setOnClickListener
-            MockData.notificationsFor(uid).forEach { it.isRead = true }
+            MockData.notificationsFor(uid).forEach {
+                it.isRead = true
+                lifecycleScope.launch {
+                    FirebaseRepository.saveNotification(it)
+                }
+            }
             refresh()
         }
     }
 
     override fun onResume() {
         super.onResume()
-        refresh()
+        lifecycleScope.launch {
+            FirebaseRepository.syncNotificationsFromFirebase()
+            refresh()
+        }
     }
 
     private fun refresh() {

@@ -8,14 +8,17 @@ import android.view.ViewGroup
 import android.widget.ArrayAdapter
 import androidx.appcompat.app.AlertDialog
 import androidx.fragment.app.Fragment
+import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.example.reserba.adapter.ManageRoomAdapter
+import com.example.reserba.data.FirebaseRepository
 import com.example.reserba.data.MockData
 import com.example.reserba.databinding.DialogAddRoomBinding
 import com.example.reserba.databinding.FragmentManageRoomsBinding
 import com.example.reserba.model.Room
 import com.example.reserba.model.RoomType
 import com.example.reserba.util.TimeUtils
+import kotlinx.coroutines.launch
 import java.util.Calendar
 
 /** Manage Rooms & Blocked Dates (Admin) (FR-10). */
@@ -37,6 +40,9 @@ class ManageRoomsFragment : Fragment() {
         adapter = ManageRoomAdapter(
             onToggle = { room, active ->
                 room.isActive = active
+                lifecycleScope.launch {
+                    FirebaseRepository.saveRoom(room)
+                }
                 requireContext().toast("${room.name} is now ${if (active) "active" else "inactive"}.")
             },
             onBlock = { room -> pickBlockDate(room) }
@@ -45,6 +51,15 @@ class ManageRoomsFragment : Fragment() {
         b.rvManageRooms.adapter = adapter
         b.btnAddRoom.setOnClickListener { showAddRoomDialog() }
         refresh()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        lifecycleScope.launch {
+            FirebaseRepository.syncRoomsFromFirebase()
+            FirebaseRepository.syncBlocksFromFirebase()
+            refresh()
+        }
     }
 
     private fun refresh() {
@@ -92,8 +107,9 @@ class ManageRoomsFragment : Fragment() {
                 building.isEmpty() -> d.etBuilding.error = "Required"
                 capacity == null || capacity < 1 -> d.etCapacity.error = "Enter a number of at least 1"
                 else -> {
+                    val admin = MockData.currentUser
                     val type = RoomType.values()[d.spRoomType.selectedItemPosition]
-                    MockData.addRoom(name, building, type, capacity)
+                    MockData.addRoom(name, building, type, capacity, admin?.uid ?: "")
                     refresh()
                     dialog.dismiss()
                 }

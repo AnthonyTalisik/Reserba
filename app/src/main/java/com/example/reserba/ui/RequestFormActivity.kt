@@ -1,5 +1,6 @@
 package com.example.reserba.ui
 
+import android.R
 import android.app.DatePickerDialog
 import android.os.Bundle
 import android.view.View
@@ -7,19 +8,21 @@ import android.widget.AdapterView
 import android.widget.ArrayAdapter
 import androidx.appcompat.app.AppCompatActivity
 import com.example.reserba.data.MockData
+import com.example.reserba.data.Organizations
 import com.example.reserba.databinding.ActivityRequestFormBinding
 import com.example.reserba.databinding.ItemSuggestionBinding
-import com.example.reserba.model.Room
-import com.example.reserba.util.TimeUtils
-import com.example.reserba.data.Organizations
+import com.example.reserba.model.Reservation
 import com.example.reserba.model.Role
+import com.example.reserba.model.Room
 import com.example.reserba.model.User
+import com.example.reserba.util.TimeUtils
 
 class RequestFormActivity : AppCompatActivity() {
 
     private lateinit var b: ActivityRequestFormBinding
     private lateinit var room: Room
     private lateinit var date: String
+    private var editingReservationId: String? = null
     private var startTimes: List<String> = emptyList()
     private var endTimes: List<String> = emptyList()
 
@@ -28,14 +31,19 @@ class RequestFormActivity : AppCompatActivity() {
         b = ActivityRequestFormBinding.inflate(layoutInflater)
         setContentView(b.root)
 
-        val found = MockData.roomById(intent.getStringExtra(Extras.ROOM_ID) ?: "")
+        editingReservationId = intent.getStringExtra(Extras.RESERVATION_ID)
+        val existingRes: Reservation? = editingReservationId?.let { MockData.reservationById(it) }
+
+        val roomId = intent.getStringExtra(Extras.ROOM_ID) ?: existingRes?.roomId ?: ""
+        val found = MockData.roomById(roomId)
         val user = MockData.currentUser
+
         if (found == null || user == null) {
             finish()
             return
         }
         room = found
-        date = intent.getStringExtra(Extras.DATE) ?: TimeUtils.dateOffset(2)
+        date = existingRes?.date ?: intent.getStringExtra(Extras.DATE) ?: TimeUtils.dateOffset(2)
 
         setupOrgDropdown(user)
         b.btnBack.setOnClickListener { finish() }
@@ -52,7 +60,18 @@ class RequestFormActivity : AppCompatActivity() {
         b.spStart.onItemSelectedListener = timeListener
         b.spEnd.onItemSelectedListener = timeListener
 
-        bindRoom(null, null)
+        if (existingRes != null) {
+            b.btnSend.text = "Update request"
+            b.etAttendees.setText(existingRes.attendees.toString())
+            b.etPurpose.setText(existingRes.purpose)
+            b.etOrg.setText(existingRes.organization, false)
+            b.chipProjector.isChecked = existingRes.equipmentNeeded.contains("Projector")
+            b.chipWhiteboard.isChecked = existingRes.equipmentNeeded.contains("Whiteboard")
+            b.chipMic.isChecked = existingRes.equipmentNeeded.contains("Microphone")
+            bindRoom(existingRes.startTime, existingRes.endTime)
+        } else {
+            bindRoom(null, null)
+        }
     }
 
     // ----------------------------------------------------------- form setup
@@ -60,8 +79,7 @@ class RequestFormActivity : AppCompatActivity() {
     private fun setupOrgDropdown(user: User) {
         val options = Organizations.forRole(user.role)
         b.tilOrg.hint = if (user.role == Role.FACULTY) "Organization / meeting type" else "College / department"
-        b.etOrg.setAdapter(ArrayAdapter(this, android.R.layout.simple_list_item_1, options))
-        // Pre-select when the user's registered organization is one of the choices.
+        b.etOrg.setAdapter(ArrayAdapter(this, R.layout.simple_list_item_1, options))
         options.firstOrNull { it.equals(user.organization, ignoreCase = true) }
             ?.let { b.etOrg.setText(it, false) }
     }
@@ -82,10 +100,10 @@ class RequestFormActivity : AppCompatActivity() {
         endTimes = ((open + 30)..close step 30).map { TimeUtils.minutesToTime(it) }
 
         b.spStart.adapter = ArrayAdapter(
-            this, android.R.layout.simple_spinner_dropdown_item, startTimes.map { TimeUtils.format12(it) }
+            this, R.layout.simple_spinner_dropdown_item, startTimes.map { TimeUtils.format12(it) }
         )
         b.spEnd.adapter = ArrayAdapter(
-            this, android.R.layout.simple_spinner_dropdown_item, endTimes.map { TimeUtils.format12(it) }
+            this, R.layout.simple_spinner_dropdown_item, endTimes.map { TimeUtils.format12(it) }
         )
 
         val startIdx = startTimes.indexOf(keepStart ?: "09:00").let { if (it >= 0) it else 0 }
@@ -171,8 +189,8 @@ class RequestFormActivity : AppCompatActivity() {
             return
         }
 
-        // BR-01 overlap + 20-minute gap against approved reservations
-        MockData.findApprovedConflict(room.roomId, s, e)?.let { c ->
+        // BR-01 overlap + 20-minute gap against approved reservations (excluding this reservation if editing)
+        MockData.findApprovedConflict(room.roomId, s, e, excludeId = editingReservationId)?.let { c ->
             val next = TimeUtils.roundUp30(TimeUtils.timeToMinutes(c.endTime) + room.bufferMinutes)
             val hint = if (next < TimeUtils.timeToMinutes(room.closeTime)) {
                 " Earliest start after it: ${TimeUtils.format12(TimeUtils.minutesToTime(next))}."
@@ -185,8 +203,15 @@ class RequestFormActivity : AppCompatActivity() {
             return
         }
 
-        MockData.createRequest(room, user, org, date, start, end, attendees!!, purpose, selectedEquipment())
-        toast("Request sent. The administrator will review it.")
+        if (editingReservationId != null) {
+            MockData.updateRequest(
+                editingReservationId!!, room, org, date, start, end, attendees!!, purpose, selectedEquipment()
+            )
+            toast("Request updated successfully.")
+        } else {
+            MockData.createRequest(room, user, org, date, start, end, attendees!!, purpose, selectedEquipment())
+            toast("Request sent. The administrator will review it.")
+        }
         finish()
     }
 

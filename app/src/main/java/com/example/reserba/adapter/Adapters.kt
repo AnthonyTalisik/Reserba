@@ -92,7 +92,8 @@ class SlotAdapter : RecyclerView.Adapter<ViewHolderOf<ItemSlotBinding>>() {
 // -------------------------------------------------------------- My reservations
 
 class ReservationAdapter(
-    private val onCancel: (Reservation) -> Unit
+    private val onCancel: (Reservation) -> Unit,
+    private val onEdit: (Reservation) -> Unit = {}
 ) : RecyclerView.Adapter<ViewHolderOf<ItemReservationBinding>>() {
     private var items: List<Reservation> = emptyList()
 
@@ -119,10 +120,16 @@ class ReservationAdapter(
             b.tvResRemarks.visibility = View.VISIBLE
             b.tvResRemarks.text = "Administrator remarks: ${r.adminRemarks}"
         }
-        val cancellable = (r.status == ReservationStatus.PENDING || r.status == ReservationStatus.APPROVED) &&
+
+        val isPending = r.status == ReservationStatus.PENDING
+        val cancellable = (isPending || r.status == ReservationStatus.APPROVED) &&
             System.currentTimeMillis() < r.startMillis
+
+        b.btnEdit.visibility = if (isPending) View.VISIBLE else View.GONE
         b.btnCancel.visibility = if (cancellable) View.VISIBLE else View.GONE
-        b.btnCancel.text = if (r.status == ReservationStatus.PENDING) "Cancel request" else "Cancel reservation"
+        b.btnCancel.text = if (isPending) "Cancel request" else "Cancel reservation"
+
+        b.btnEdit.setOnClickListener { onEdit(r) }
         b.btnCancel.setOnClickListener { onCancel(r) }
     }
 }
@@ -218,7 +225,9 @@ class AccountAdapter(
         b.tvAccId.text = "ID: ${u.idNumber}"
         b.tvAccRole.text = if (u.role == Role.FACULTY) "Faculty" else "Student"
         b.tvAccOrg.text = "Organization / department: ${u.organization}"
-        b.tvAccRegisteredAt.text = "Registered: ${TimeUtils.formatDateTime(u.createdAt)}"
+        val verifier = if (u.verifiedBy.isBlank()) "" else MockData.users.firstOrNull { it.uid == u.verifiedBy }?.fullName ?: u.verifiedBy
+        b.tvAccRegisteredAt.text = "Registered: ${TimeUtils.formatDateTime(u.createdAt)}" +
+            if (verifier.isNotBlank()) "  •  Verified by: $verifier" else ""
         b.btnApproveAcc.setOnClickListener { onApprove(u) }
         b.btnRejectAcc.setOnClickListener { onReject(u) }
     }
@@ -246,8 +255,10 @@ class ManageRoomAdapter(
         val room = items[position]
         val b = holder.b
         b.tvMrName.text = room.name
+        val creator = if (room.createdBy.isBlank()) null else MockData.users.firstOrNull { it.uid == room.createdBy }?.fullName ?: room.createdBy
         b.tvMrDetails.text = "${room.building}  •  ${room.capacity} seats  •  " +
-            "${TimeUtils.formatRange(room.openTime, room.closeTime)}  •  ${room.bufferMinutes}-min gap"
+            "${TimeUtils.formatRange(room.openTime, room.closeTime)}" +
+            if (creator != null) "  •  Added by: $creator" else ""
         b.switchActive.setOnCheckedChangeListener(null)
         b.switchActive.isChecked = room.isActive
         b.switchActive.setOnCheckedChangeListener { _, checked -> onToggle(room, checked) }

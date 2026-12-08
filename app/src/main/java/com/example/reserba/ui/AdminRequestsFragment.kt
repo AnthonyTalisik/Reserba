@@ -9,14 +9,17 @@ import android.widget.AdapterView
 import android.widget.ArrayAdapter
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.Fragment
+import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.example.reserba.R
 import com.example.reserba.adapter.AdminRequestAdapter
+import com.example.reserba.data.FirebaseRepository
 import com.example.reserba.data.MockData
 import com.example.reserba.databinding.FragmentAdminRequestsBinding
 import com.example.reserba.model.Reservation
 import com.example.reserba.model.ReservationStatus
 import com.example.reserba.util.TimeUtils
+import kotlinx.coroutines.launch
 
 /** Requests Dashboard (Admin): queue with room / date / status filters and overlap flags (FR-06). */
 class AdminRequestsFragment : Fragment() {
@@ -73,7 +76,11 @@ class AdminRequestsFragment : Fragment() {
     override fun onResume() {
         super.onResume()
         setupRoomSpinnerIfNeeded()
-        refresh()
+        lifecycleScope.launch {
+            FirebaseRepository.syncReservationsFromFirebase()
+            FirebaseRepository.syncRoomsFromFirebase()
+            refresh()
+        }
     }
 
     private fun setupRoomSpinnerIfNeeded() {

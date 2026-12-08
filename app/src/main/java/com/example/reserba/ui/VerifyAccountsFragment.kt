@@ -33,6 +33,8 @@ class VerifyAccountsFragment : Fragment() {
 
         adapter = AccountAdapter(
             onApprove = { u ->
+                u.accountStatus = AccountStatus.ACTIVE
+                u.verifiedBy = admin.uid
                 MockData.approveAccount(u.uid, admin)
                 lifecycleScope.launch {
                     FirebaseRepository.updateUserStatus(u.uid, AccountStatus.ACTIVE, "", admin.uid)
@@ -44,6 +46,9 @@ class VerifyAccountsFragment : Fragment() {
                 requireContext().promptRemarks("Reject account", "Reason (required)") { remarks ->
                     val error = MockData.rejectAccount(u.uid, remarks, admin)
                     if (error == null) {
+                        u.accountStatus = AccountStatus.REJECTED
+                        u.adminRemarks = remarks.trim()
+                        u.verifiedBy = admin.uid
                         lifecycleScope.launch {
                             FirebaseRepository.updateUserStatus(u.uid, AccountStatus.REJECTED, remarks, admin.uid)
                         }
@@ -59,7 +64,10 @@ class VerifyAccountsFragment : Fragment() {
 
     override fun onResume() {
         super.onResume()
-        refresh()
+        lifecycleScope.launch {
+            FirebaseRepository.syncUsersFromFirebase()
+            refresh()
+        }
     }
 
     private fun refresh() {

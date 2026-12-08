@@ -10,12 +10,15 @@ import android.view.ViewGroup
 import android.widget.AdapterView
 import android.widget.ArrayAdapter
 import androidx.fragment.app.Fragment
+import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.example.reserba.R
 import com.example.reserba.adapter.RoomAdapter
+import com.example.reserba.data.FirebaseRepository
 import com.example.reserba.data.MockData
 import com.example.reserba.databinding.FragmentRoomsBinding
 import com.example.reserba.model.RoomType
+import kotlinx.coroutines.launch
 
 /** Room List (Home): search by name/building, filter by type, capacity and "free now". */
 class RoomsFragment : Fragment() {
@@ -66,7 +69,12 @@ class RoomsFragment : Fragment() {
 
     override fun onResume() {
         super.onResume()
-        refresh()
+        lifecycleScope.launch {
+            FirebaseRepository.syncRoomsFromFirebase()
+            FirebaseRepository.syncReservationsFromFirebase()
+            FirebaseRepository.syncBlocksFromFirebase()
+            refresh()
+        }
     }
 
     private fun refresh() {
